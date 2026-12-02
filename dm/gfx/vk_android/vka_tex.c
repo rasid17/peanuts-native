@@ -3071,14 +3071,16 @@ static int tiled_wb_kind(const vka_img *im) {
     int sparse;
     unsigned flags = im->d.flags;
     // (tracked as mode 0 tracks it: texture follow never adds or takes away a write-back, vka_tf_wb_tracked)
-    return vka_tf_wb_tracked(im->track, im->tf, im->tf_key) && im->mem && im->samples == 1 && im->layers == 1
+    return im->mem && im->samples == 1 && im->layers == 1
         && im->d.target == NVN_TEXTURE_TARGET_2D && im->w == im->d.width && im->h == im->d.height
         && im->f.kind < 3 && im->f.bw == 1 && im->f.bh == 1
         && im->f.bpb && !(im->f.bpb & (im->f.bpb - 1))
         && !(flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET
-                      | NVN_TEXTURE_FLAGS_SPARSE | NVN_TEXTURE_FLAGS_COMPRESSIBLE | NVN_TEXTURE_FLAGS_IMAGE))
+                      | NVN_TEXTURE_FLAGS_SPARSE | NVN_TEXTURE_FLAGS_COMPRESSIBLE
+                      | NVN_TEXTURE_FLAGS_DISPLAY | NVN_TEXTURE_FLAGS_VIDEO_DECODE))
         && im->pgen && nvn_pool_live(im->pool, &pf, &sparse) == im->pgen
-        && !sparse && !(pf & (NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS | NVN_MEMORY_POOL_FLAGS_VIRTUAL));
+        && !sparse && !(pf & (NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS | NVN_MEMORY_POOL_FLAGS_VIRTUAL))
+        && (vka_tf_wb_tracked(im->track, im->tf, im->tf_key) || (pf & NVN_MEMORY_POOL_FLAGS_CPU_CACHED));   // a target the game reads on the CPU (XC1:DE's save thumbnail) is never uploaded, so it is not tracked
 }
 
 static VkPipeline g_tiled_wb_pipe;

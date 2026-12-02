@@ -1347,7 +1347,10 @@ HLE_FORCE("_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci", "fsp-srv → open(2)", Re
         ent = &m->e[k];
         if (ent->flags & IMG_ENT_ZSTD) {   // a compressed file of a NUP package: decompressed now, held until CloseFile
             char why[200] = "";
-            if (!nup_z_get(m, ent->a, why, sizeof why)) { LOG("[RED] fs %s: cannot decompress it from %s: %s", path, ((nup_aux *)m->aux)->what, why); img_put_ref(si); return RES_FAIL; }
+            dm_thread_native_wait(1);
+            const uint8_t *z = nup_z_get(m, ent->a, why, sizeof why);
+            dm_thread_native_wait(0);
+            if (!z) { LOG("[RED] fs %s: cannot decompress it from %s: %s", path, ((nup_aux *)m->aux)->what, why); img_put_ref(si); return RES_FAIL; }
         }
         *out = FH_OUT(IMG_HANDLE(si, gen, k));
         fslog_img_open(si, k, path);   // DM_FSLOG names image files (fslog_img_open above)
@@ -1387,7 +1390,9 @@ HLE_FORCE("_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvm", "fsp-srv → pread(2)", 
         sz = off < 0 || (uint64_t)off >= x->b ? 0 : (size_t)(x->b - off) < sz ? (size_t)(x->b - off) : sz;
         if (x->flags & IMG_ENT_ZSTD) {   // a compressed NUP file: its decompressed bytes, held by the open (one more reference for this read, in case the game reads a closed handle)
             char why[200] = ""; uint64_t f0 = now_ns();
+            dm_thread_native_wait(1);
             const uint8_t *src = nup_z_get(m, x->a, why, sizeof why);
+            dm_thread_native_wait(0);
             if (!src) { LOG("[RED] fs ReadFile: cannot decompress a file of %s: %s", ((nup_aux *)m->aux)->what, why); return RES_FAIL; }
             dm_guest_write_prepare(buf, sz);
             memcpy(buf, src + off, sz);
@@ -1401,7 +1406,11 @@ HLE_FORCE("_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvm", "fsp-srv → pread(2)", 
         if (x->flags & IMG_ENT_NSP) {
             uint64_t f0 = now_ns(); int again = 0;
             dm_guest_write_prepare(buf, sz);
-            while (!pn_nsp_read(m, x, (uint64_t)off, buf, sz)) {
+            for (;;) {
+                dm_thread_native_wait(1);
+                int ok = pn_nsp_read(m, x, (uint64_t)off, buf, sz);
+                dm_thread_native_wait(0);
+                if (ok) break;
                 if (errno == EFAULT && again++ < 8) { dm_guest_write_prepare(buf, sz); continue; }
                 static _Atomic int said; if (said++ < 8) LOG("[RED] fs ReadFile: cannot read %zu bytes at %lld of a file of the dumps (%s): %s", sz, (long long)off, pn_nsp_describe(m), pn_nsp_last_error());
                 return RES_FAIL;
@@ -1416,7 +1425,9 @@ HLE_FORCE("_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvm", "fsp-srv → pread(2)", 
     uint64_t fst0 = now_ns();
     dm_guest_write_prepare(buf, sz);   // The destination may be a texture pool page write-protected by the graphics layer: a kernel write to a read-only page returns EFAULT instead of page-faulting, so unprotect and mark dirty first
     while (got < sz) {
+        dm_thread_native_wait(1);
         ssize_t r = pread(fd, (uint8_t *)buf + got, sz - got, base + off + got);
+        dm_thread_native_wait(0);
         if (r < 0) { if (errno == EINTR) continue;
             // The graphics layer write-protects tracked pages again after each upload (nvn_dirty.c), so a page made writable above can be read-only again by the time pread
             // writes it: a plain write would fault into the tracker's handler, a system call gets EFAULT. Prepare the rest again (unprotect, mark dirty) and read on. Monster Train 2
