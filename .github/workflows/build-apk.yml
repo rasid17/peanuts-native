@@ -1,0 +1,64 @@
+name: Build Full APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-apk:
+    name: Build Peanuts Native APK (all games)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zsh cmake ninja-build
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK and SDK components
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "ndk;28.2.13676358" "platforms;android-36" "build-tools;35.0.0"
+
+      - name: Build on-device packer stage
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
+        run: |
+          zsh android/ondevice/build.sh "$RUNNER_TEMP/ondevice" all
+          zsh peanuts/scripts/ondevice-stage.sh "$RUNNER_TEMP/ondevice" zbic
+
+      - name: Build full APK
+        run: |
+          echo "sdk.dir=${ANDROID_HOME}" > android/app/local.properties
+          cd android/app
+          ./gradlew apk -PnxApp=peanuts -PnxPackStage="$RUNNER_TEMP/ondevice/stage"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: peanuts-native-apk
+          path: android/app/out/nxnative-android-peanuts.apk
+          if-no-files-found: error
