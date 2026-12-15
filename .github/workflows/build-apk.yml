@@ -36,12 +36,13 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
-      - uses: android-actions/setup-android@v3
-
       - name: Install Android NDK and SDK components
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "ndk;28.2.13676358" "platforms;android-36" "build-tools;35.0.0"
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKMGR=$(ls -d "$SDK"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -1)
+          yes | "$SDKMGR" --licenses > /dev/null || true
+          "$SDKMGR" "ndk;28.2.13676358" "platforms;android-36" "build-tools;35.0.0"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
 
       - name: Build on-device packer stage
         env:
